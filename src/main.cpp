@@ -1,6 +1,7 @@
 #include "app_controller.h"
 #include "security/security_service.h"
 #include "browser/webengine_environment.h"
+#include "browser/key_generator.h"
 #include "seb_settings.h"
 
 #include <QApplication>
@@ -16,6 +17,9 @@
 #include <QProcessEnvironment>
 #include <QFileInfo>
 #include <QDebug>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <cstdio>
 
 #include <fcntl.h>
@@ -123,6 +127,14 @@ QString findConfigPath(int argc, char *argv[])
         if ((argument == QStringLiteral("--config") || argument == QStringLiteral("-c")) && index + 1 < argc) {
             return QString::fromLocal8Bit(argv[index + 1]);
         }
+        if (argument.startsWith(QStringLiteral("--config="))) {
+            return argument.mid(QStringLiteral("--config=").size());
+        }
+        if (argument == QStringLiteral("--url") || argument == QStringLiteral("-u") ||
+            argument == QStringLiteral("--browser-exam-key")) {
+            ++index;
+            continue;
+        }
         if (!argument.startsWith('-')) {
             return argument;
         }
@@ -204,6 +216,9 @@ void applyProtectedSessionSettings(
 
 void applyEarlyEnvironment(int argc, char *argv[])
 {
+    if (hasArgument(argc, argv, QStringLiteral("--print-exam-keys"))) {
+        return;
+    }
     seb::SebSettings settings = seb::defaultSettings();
     const QString configPath = findConfigPath(argc, argv);
     const bool hasResource = !configPath.isEmpty();
@@ -304,6 +319,13 @@ int main(int argc, char *argv[])
         "Safe Exam Browser for Linux with .seb file support, exam link handling, and Qt WebEngine or WebKitGTK browser backends."));
     parser.addHelpOption();
     parser.addVersionOption();
+    parser.addOption(QCommandLineOption(
+        QStringLiteral("browser-exam-key"),
+        QStringLiteral("Use an administrator-approved Browser Exam Key (64 hexadecimal characters)."),
+        QStringLiteral("hex")));
+    parser.addOption(QCommandLineOption(
+        QStringLiteral("print-exam-keys"),
+        QStringLiteral("Print the effective exam keys and start-URL header hashes as JSON, then exit without launching an exam.")));
 
     parser.addOption(QCommandLineOption(
         QStringList{QStringLiteral("c"), QStringLiteral("config")},
@@ -350,6 +372,15 @@ int main(int argc, char *argv[])
 
     seb::SebSettings settings = seb::defaultSettings();
     QTextStream err(stderr);
+    QString suppliedBrowserExamKey;
+    if (parser.isSet("browser-exam-key")) {
+        suppliedBrowserExamKey = parser.value("browser-exam-key").trimmed().toLower();
+        const QRegularExpression hexKey(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+        if (!hexKey.match(suppliedBrowserExamKey).hasMatch()) {
+            err << "--browser-exam-key requires exactly 64 hexadecimal characters." << Qt::endl;
+            return 2;
+        }
+    }
 
 #if !SEB_HAS_QTWEBENGINE
     err << "warning: This build was compiled without QtWebEngine support. "
@@ -399,6 +430,24 @@ int main(int argc, char *argv[])
     }
 
     applyCommandLineOverrides(parser, settings);
+    if (parser.isSet("browser-exam-key")) {
+        settings.browser.customBrowserExamKey = suppliedBrowserExamKey;
+    }
+    if (parser.isSet("print-exam-keys")) {
+        const seb::browser::KeyGenerator keys(settings);
+        const QUrl startUrl(settings.browser.startUrl);
+        const QJsonObject output {
+            {QStringLiteral("browserExamKey"), keys.browserExamKey()},
+            {QStringLiteral("configurationKey"), settings.browser.configurationKey},
+            {QStringLiteral("startUrl"), startUrl.toString()},
+            {QStringLiteral("sendBrowserExamKey"), settings.browser.sendBrowserExamKey},
+            {QStringLiteral("sendConfigurationKey"), settings.browser.sendConfigurationKey},
+            {QStringLiteral("requestHash"), QString::fromLatin1(keys.requestHash(startUrl))},
+            {QStringLiteral("configurationKeyHash"), QString::fromLatin1(keys.configurationKeyHash(startUrl))}
+        };
+        QTextStream(stdout) << QJsonDocument(output).toJson(QJsonDocument::Indented);
+        return 0;
+    }
 
     const bool launchedWithoutExam = resource.isEmpty();
     const bool menuLockdown = parser.isSet("menu-lockdown");
