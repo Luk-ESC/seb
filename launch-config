@@ -1,0 +1,71 @@
+#!/run/current-system/sw/bin/bash
+set -euo pipefail
+
+project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+binary="$project_dir/result/bin/safe-exam-browser"
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [options] [-- <seb-args>]
+
+Launch Safe Exam Browser (windowed mode is off by default).
+
+Options:
+  -c, --config <file>   .seb or .json config file (default: config.seb)
+  -u, --url <url>       Override start URL
+  -w, --windowed        Enable windowed mode
+  -d, --debug           Enable structured diagnostics (SEB_DIAGNOSTICS=1),
+                        rotate previous log to diagnostic-logs/
+      --print-keys      Print exam keys for the config and exit
+  -h, --help            Show this help
+
+Anything after -- is passed directly to the SEB binary.
+
+Examples:
+  $(basename "$0")                        # use config.seb
+  $(basename "$0") -c my-exam.seb
+  $(basename "$0") -d                     # debug mode, check windowed-launch.log
+  $(basename "$0") --print-keys
+  $(basename "$0") -- --url https://...
+EOF
+}
+
+config="$project_dir/config.seb"
+url_arg=()
+windowed_args=()
+debug=0
+extra_args=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)    usage; exit 0 ;;
+        -c|--config)  config="$2"; shift 2 ;;
+        -u|--url)     url_arg=(--url "$2"); shift 2 ;;
+        -w|--windowed) windowed_args=(--windowed); shift ;;
+        -d|--debug)   debug=1; shift ;;
+        --print-keys) exec "$binary" --config "$config" --print-exam-keys ;;
+        --)           shift; extra_args+=("$@"); break ;;
+        *)            extra_args+=("$1"); shift ;;
+    esac
+done
+
+if [[ ! -f "$config" ]]; then
+    echo "error: config file not found: $config" >&2
+    exit 1
+fi
+
+export QT_STYLE_OVERRIDE=Fusion
+
+if [[ $debug -eq 1 ]]; then
+    export SEB_DIAGNOSTICS=1
+    log="$project_dir/windowed-launch.log"
+    if [[ -s "$log" ]]; then
+        mkdir -p "$project_dir/diagnostic-logs"
+        cp -p -- "$log" "$project_dir/diagnostic-logs/$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+    fi
+    echo "debug: logging to $log" >&2
+    exec "$binary" "${windowed_args[@]}" --config "$config" "${url_arg[@]}" "${extra_args[@]}" \
+        > "$log" 2>&1
+else
+    exec "$binary" "${windowed_args[@]}" --config "$config" "${url_arg[@]}" "${extra_args[@]}"
+fi

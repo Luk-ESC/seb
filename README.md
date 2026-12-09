@@ -4,6 +4,38 @@
 
 # Safe Exam Browser for Linux
 
+## Quickstart
+
+First build the SEB executable:
+```
+nix build .#
+```
+
+Then use the `launch-config` script to get started:
+```bash
+Usage: launch-config [options] [-- <seb-args>]
+
+Launch Safe Exam Browser (windowed mode is off by default).
+
+Options:
+  -c, --config <file>   .seb or .json config file (default: config.seb)
+  -u, --url <url>       Override start URL
+  -w, --windowed        Enable windowed mode
+  -d, --debug           Enable structured diagnostics (SEB_DIAGNOSTICS=1),
+                        rotate previous log to diagnostic-logs/
+      --print-keys      Print exam keys for the config and exit
+  -h, --help            Show this help
+
+Anything after -- is passed directly to the SEB binary.
+
+Examples:
+  launch-config                        # use config.seb
+  launch-config -c my-exam.seb
+  launch-config -d                     # debug mode, check windowed-launch.log
+  launch-config --print-keys
+  launch-config -- --url https://...
+```
+
 Hey there! This is a community-driven, native Linux version of
 Safe Exam Browser. We built it with Qt 6 to give Linux users
 a reliable way to take exams without needing a specific OS.
