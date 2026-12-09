@@ -69,6 +69,29 @@ bool AppController::launchResolved(const seb::SebSettings &settings, const QStri
 
 bool AppController::applySettings(const seb::SebSettings &settings, const QStringList &warnings, QString *error)
 {
+    const bool sameConfig = session_ &&
+        !session_->settings().browser.configurationKey.isEmpty() &&
+        session_->settings().browser.configurationKey == settings.browser.configurationKey;
+
+    seb::diagnostics::log("session.apply", {{"previous_session", seb::diagnostics::id(session_.get())},
+        {"start_url", seb::diagnostics::url(QUrl(settings.browser.startUrl))},
+        {"config_fingerprint", seb::diagnostics::fingerprint(settings.browser.configurationKey)},
+        {"same_config", sameConfig},
+        {"send_config_key", settings.browser.sendConfigurationKey},
+        {"send_browser_key", settings.browser.sendBrowserExamKey},
+        {"clear_cookies_on_start", settings.browser.deleteCookiesOnStartup}});
+
+    // If the same config is re-applied (e.g. Moodle's autoreconfigureseb triggered
+    // by a stale key hash on a redirect-following request), reuse the current session
+    // and navigate directly to the start URL.  A direct navigation — unlike a
+    // redirect-following request — sends the correct key hash, so Moodle will accept
+    // it.  Recreating the session would wipe the login cookie from the temp profile.
+    if (sameConfig && mainWindow_ && !settings.browser.deleteCookiesOnStartup) {
+        seb::diagnostics::log("session.reuse", {{"start_url", seb::diagnostics::url(QUrl(settings.browser.startUrl))}});
+        mainWindow_->navigateTo(QUrl(settings.browser.startUrl));
+        return true;
+    }
+
     seb::SebSettings finalSettings = settings;
 
     bool currentBypass = false;
