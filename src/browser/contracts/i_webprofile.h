@@ -37,8 +37,9 @@ public:
     virtual void deleteAllCookies() = 0;
 
 signals:
-    // Simple download abstraction. A full download interceptor would have its own class.
-    void downloadRequested(const QUrl &url, const QString &suggestedFilename, bool &accepted, QString &downloadDirectory);
+    // The browser owns the request, including authentication and POST data.
+    void downloadRequested(const QUrl &url, const QString &suggestedFilename, const QString &mimeType, bool &accepted, QString &downloadDirectory);
+    void downloadFinished(const QString &path, bool successful);
 };
 
 }  // namespace seb::browser::contracts

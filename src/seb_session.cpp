@@ -1,4 +1,5 @@
 #include "seb_session.h"
+#include "diagnostics.h"
 #include <cstdlib>
 #include "browser/engines/engine_factory.h"
 #include "browser/request_interceptor.h"
@@ -83,6 +84,8 @@ SebSession::SebSession(const seb::SebSettings &settings, ResourceOpener opener, 
     , settings_(settings)
     , opener_(std::move(opener))
 {
+    seb::diagnostics::log("session.create", {{"session", seb::diagnostics::id(this)},
+        {"config_fingerprint", seb::diagnostics::fingerprint(settings_.browser.configurationKey)}});
     const bool useTemporaryProfile =
         settings_.browser.deleteCacheOnShutdown ||
         settings_.browser.deleteCookiesOnShutdown ||
@@ -105,6 +108,8 @@ SebSession::SebSession(const seb::SebSettings &settings, ResourceOpener opener, 
         std::exit(1);
     }
     profile_ = engineProvider_->createProfile(this);
+    seb::diagnostics::log("profile.create", {{"session", seb::diagnostics::id(this)},
+        {"profile", seb::diagnostics::id(profile_.get())}, {"temporary_storage", useTemporaryProfile}});
 
     if (useTemporaryProfile) {
         profileDirectory_ = std::make_unique<QTemporaryDir>(
@@ -137,6 +142,23 @@ SebSession::SebSession(const seb::SebSettings &settings, ResourceOpener opener, 
     connect(profile_.get(), &seb::browser::contracts::IWebProfile::downloadRequested,
             this, &SebSession::handleDownloadRequested);
 
+    connect(profile_.get(), &seb::browser::contracts::IWebProfile::downloadFinished,
+            this, [this](const QString &path, bool successful) {
+        const QString directory = QFileInfo(path).absolutePath();
+        if (!configurationDownloadDirectories_.remove(directory)) {
+            return;
+        }
+        seb::diagnostics::log("configuration.download_finished", {{"session", seb::diagnostics::id(this)},
+            {"successful", successful}, {"bytes", QFileInfo(path).size()}});
+        if (successful) {
+            openSebResource(QUrl::fromLocalFile(path), QApplication::activeWindow());
+        } else {
+            QMessageBox::warning(QApplication::activeWindow(), tr("Configuration Download Failed"),
+                                 tr("The exam configuration could not be downloaded. Please try again."));
+        }
+        QDir(directory).removeRecursively();
+    }, Qt::QueuedConnection);
+
     if (settings_.browser.deleteCookiesOnStartup) {
         profile_->deleteAllCookies();
     }
@@ -149,6 +171,15 @@ SebSession::SebSession(const seb::SebSettings &settings, ResourceOpener opener, 
 
 SebSession::~SebSession()
 {
+    seb::diagnostics::log("session.destroy", {{"session", seb::diagnostics::id(this)}});
+    // Pages must be destroyed before their browser profile.
+    const auto windows = browserWindows_;
+    for (BrowserWindow *window : windows) {
+        delete window;
+    }
+    for (const QString &directory : configurationDownloadDirectories_) {
+        QDir(directory).removeRecursively();
+    }
     if (applicationManager_) {
         applicationManager_->terminate();
     }
@@ -327,6 +358,8 @@ QUrl SebSession::initialUrl() const
 
 bool SebSession::openSebResource(const QUrl &url, QWidget *parent) const
 {
+    seb::diagnostics::log("configuration.dispatch", {{"session", seb::diagnostics::id(this)},
+        {"url", seb::diagnostics::url(url)}});
     if (!opener_) {
         return false;
     }
@@ -386,13 +419,19 @@ void SebSession::activateWindow(BrowserWindow *window)
     window->activateWindow();
 }
 
-void SebSession::handleDownloadRequested(const QUrl &url, const QString &suggestedFilename, bool &accepted, QString &downloadDirectory)
+void SebSession::handleDownloadRequested(const QUrl &url, const QString &suggestedFilename, const QString &mimeType, bool &accepted, QString &downloadDirectory)
 {
     const QString fileName = suggestedFilename.isEmpty()
         ? QStringLiteral("download")
         : suggestedFilename;
-    const bool sebConfig = fileName.endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive);
+    const bool sebConfig = fileName.endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive) ||
+        url.path().endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive) ||
+        mimeType.compare(QStringLiteral("application/seb"), Qt::CaseInsensitive) == 0;
 
+    seb::diagnostics::log("download.request", {{"session", seb::diagnostics::id(this)},
+        {"url", seb::diagnostics::url(url)}, {"configuration", sebConfig},
+        {"mime", mimeType}, {"allow_config", settings_.browser.allowConfigurationDownloads},
+        {"allow_downloads", settings_.browser.allowDownloads}});
     if (!settings_.browser.allowDownloads && !(sebConfig && settings_.browser.allowConfigurationDownloads)) {
         accepted = false;
         return;
@@ -404,8 +443,15 @@ void SebSession::handleDownloadRequested(const QUrl &url, const QString &suggest
     }
 
     if (sebConfig) {
-        accepted = false;
-        openSebResource(url, QApplication::activeWindow());
+        // Keep the authenticated browser response instead of issuing a second,
+        // unauthenticated GET. Each configuration has its own private directory.
+        QTemporaryDir directory(QDir::tempPath() + QStringLiteral("/seb-linux-config-XXXXXX"));
+        accepted = directory.isValid();
+        if (accepted) {
+            directory.setAutoRemove(false);
+            downloadDirectory = directory.path();
+            configurationDownloadDirectories_.insert(downloadDirectory);
+        }
         return;
     }
 

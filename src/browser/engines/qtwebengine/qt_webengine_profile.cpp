@@ -3,11 +3,14 @@
 
 
 #if SEB_HAS_QTWEBENGINE
+#include <QDir>
 #include <QWebEngineCookieStore>
 #include <QWebEngineDownloadRequest>
 #include <QWebEngineSettings>
 #include <QWebEngineUrlRequestInterceptor>
 #include <QWebEngineUrlRequestInfo>
+#include <QWebEngineUrlSchemeHandler>
+#include <QWebEngineUrlRequestJob>
 
 namespace seb::browser {
 
@@ -26,6 +29,19 @@ contracts::ResourceType mapResourceType(QWebEngineUrlRequestInfo::ResourceType t
         return contracts::ResourceType::Other;
     }
 }
+
+class SebSchemeHandler : public QWebEngineUrlSchemeHandler
+{
+public:
+    explicit SebSchemeHandler(QObject *parent) : QWebEngineUrlSchemeHandler(parent) {}
+
+    void requestStarted(QWebEngineUrlRequestJob *job) override
+    {
+        QUrl target = job->requestUrl();
+        target.setScheme(target.scheme() == QStringLiteral("sebs") ? QStringLiteral("https") : QStringLiteral("http"));
+        job->redirect(target);
+    }
+};
 
 class NativeRequestWrapper : public contracts::IRequest
 {
@@ -71,12 +87,15 @@ QtWebEngineProfile::QtWebEngineProfile(QObject *parent)
     : IWebProfile(parent)
 {
     profile_ = new QWebEngineProfile(this);
+    auto *schemeHandler = new SebSchemeHandler(profile_);
+    profile_->installUrlSchemeHandler("seb", schemeHandler);
+    profile_->installUrlSchemeHandler("sebs", schemeHandler);
 
     // Forward native download requests to the abstraction
     connect(profile_, &QWebEngineProfile::downloadRequested, this, [this](auto *download) {
         bool accepted = false;
         QString downloadDir;
-        emit this->downloadRequested(download->url(), download->downloadFileName(), accepted, downloadDir);
+        emit this->downloadRequested(download->url(), download->downloadFileName(), download->mimeType(), accepted, downloadDir);
         
         if (!accepted) {
             download->cancel();
@@ -84,6 +103,12 @@ QtWebEngineProfile::QtWebEngineProfile(QObject *parent)
             if (!downloadDir.isEmpty()) {
                 download->setDownloadDirectory(downloadDir);
             }
+            connect(download, &QWebEngineDownloadRequest::isFinishedChanged, this, [this, download] {
+                if (download->isFinished()) {
+                    emit downloadFinished(QDir(download->downloadDirectory()).filePath(download->downloadFileName()),
+                                          download->state() == QWebEngineDownloadRequest::DownloadCompleted);
+                }
+            });
             download->accept();
         }
     });

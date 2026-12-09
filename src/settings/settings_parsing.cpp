@@ -9,38 +9,59 @@
 #include <QMetaType>
 #include <QVariant>
 
+#include <algorithm>
+
 #include <zlib.h>
 
 namespace seb::settingsinternal {
 namespace {
 
-QJsonValue toJsonValue(const QVariant &value)
+// SEB-JSON is a canonical hashing format, not ordinary JSON: dictionary
+// keys are sorted without regard to case and strings are not escaped.
+QByteArray toSebJson(const QVariant &value)
 {
-    if (!value.isValid()) return {};
-
     if (value.metaType().id() == QMetaType::QVariantMap) {
-        QJsonObject object;
         const QVariantMap map = value.toMap();
-        for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
-            object.insert(it.key(), toJsonValue(it.value()));
+        QStringList keys = map.keys();
+        std::sort(keys.begin(), keys.end(), [](const QString &left, const QString &right) {
+            const int order = QString::compare(left, right, Qt::CaseInsensitive);
+            return order == 0 ? left > right : order < 0;
+        });
+        QList<QByteArray> members;
+        for (const QString &key : keys) {
+            const QVariant item = map.value(key);
+            if (key.compare(QStringLiteral("originatorVersion"), Qt::CaseInsensitive) == 0 ||
+                (item.metaType().id() == QMetaType::QVariantMap && item.toMap().isEmpty())) {
+                continue;
+            }
+            members.append('"' + key.toUtf8() + "\":" + toSebJson(item));
         }
-        return object;
+        return '{' + members.join(',') + '}';
     }
 
     if (value.metaType().id() == QMetaType::QVariantList) {
-        QJsonArray array;
-        const QVariantList list = value.toList();
-        for (const QVariant &item : list) {
-            array.push_back(toJsonValue(item));
+        QList<QByteArray> items;
+        for (const QVariant &item : value.toList()) {
+            if (item.metaType().id() == QMetaType::QVariantMap && item.toMap().isEmpty()) {
+                continue;
+            }
+            items.append(toSebJson(item));
         }
-        return array;
+        return '[' + items.join(',') + ']';
     }
 
     if (value.metaType().id() == QMetaType::QByteArray) {
-        return QString::fromLatin1(value.toByteArray().toBase64());
+        return '"' + value.toByteArray().toBase64() + '"';
     }
-
-    return QJsonValue::fromVariant(value);
+    if (value.metaType().id() == QMetaType::QString) {
+        return '"' + value.toString().toUtf8() + '"';
+    }
+    if (!value.isValid() || value.isNull()) {
+        return "\"\"";
+    }
+    // Qt supplies locale-independent numeric and boolean representations.
+    const QByteArray array = QJsonDocument(QJsonArray{QJsonValue::fromVariant(value)}).toJson(QJsonDocument::Compact);
+    return array.mid(1, array.size() - 2);
 }
 
 QString sha256Hex(const QByteArray &data)
@@ -98,8 +119,7 @@ QVariant parsePlistElement(const QDomElement &element)
 
 QString calculateConfigurationKey(const QVariantMap &data)
 {
-    const QJsonObject object = toJsonValue(data).toObject();
-    return sha256Hex(QJsonDocument(object).toJson(QJsonDocument::Compact));
+    return sha256Hex(toSebJson(data));
 }
 
 QByteArray inflateGzip(const QByteArray &data, QString *error)

@@ -1,4 +1,5 @@
 #include "browser_window.h"
+#include "diagnostics.h"
 
 #include "seb_session.h"
 #include "ui/seb_taskbar.h"
@@ -108,18 +109,28 @@ BrowserWindow::BrowserWindow(
         view_->widget()->installEventFilter(this);
     }
 
+    seb::diagnostics::log("window.create", {{"window", seb::diagnostics::id(this)},
+        {"session", seb::diagnostics::id(&session_)}, {"main", isMainWindow_},
+        {"url", seb::diagnostics::url(initialUrl)}});
     session_.registerBrowserWindow(this);
     notifyTaskbarStateChanged();
 }
 
 BrowserWindow::~BrowserWindow()
 {
+    seb::diagnostics::log("window.destroy", {{"window", seb::diagnostics::id(this)}});
     session_.unregisterBrowserWindow(this);
 }
 
 QUrl BrowserWindow::currentUrl() const
 {
     return view_ ? view_->url() : QUrl();
+}
+
+void BrowserWindow::navigateTo(const QUrl &url)
+{
+    // Navigation callbacks must unwind before starting another navigation.
+    QTimer::singleShot(0, this, [this, url] { view_->setUrl(url); });
 }
 
 bool BrowserWindow::isMainWindow() const
@@ -134,11 +145,30 @@ bool BrowserWindow::shouldAllowNavigation(const QUrl &url)
     }
 
     const QString scheme = url.scheme().toLower();
-    if (scheme == QStringLiteral("seb") || scheme == QStringLiteral("sebs") ||
-        url.path().endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive)) {
+    const bool sebScheme = scheme == QStringLiteral("seb") || scheme == QStringLiteral("sebs");
+    const bool sebFile = url.path().endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive);
+    if ((sebScheme || sebFile) && !session_.settings().browser.allowConfigurationDownloads) {
+        return false;
+    }
+#if !SEB_HAS_QTWEBENGINE
+    // The fallback engine does not yet expose native download completion.
+    if (sebScheme || sebFile) {
         session_.openSebResource(url, this);
         return false;
     }
+#endif
+    if (sebScheme) {
+        QUrl target = url;
+        target.setScheme(scheme == QStringLiteral("sebs") ? QStringLiteral("https") : QStringLiteral("http"));
+        navigateTo(target);
+        return false;
+    }
+    if (sebFile && url.isLocalFile()) {
+        session_.openSebResource(url, this);
+        return false;
+    }
+    // HTTP configuration links stay in the authenticated browser. The download
+    // handler opens the response only after it has been completely saved.
 
     if (session_.isQuitUrl(url)) {
         if (session_.settings().browser.resetOnQuitUrl) {
@@ -528,7 +558,9 @@ void BrowserWindow::handleNewWindowRequest(const QUrl &target, bool &handled)
     const QString scheme = target.scheme().toLower();
     if (scheme == QStringLiteral("seb") || scheme == QStringLiteral("sebs") ||
         target.path().endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive)) {
-        session_.openSebResource(target, this);
+        if (session_.settings().browser.allowConfigurationDownloads) {
+            navigateTo(target);
+        }
         handled = true;
         return;
     }

@@ -62,6 +62,27 @@ Or use a link:
 ./safe-exam-browser-qt-x86_64.AppImage sebs://exam-link.seb
 ```
 
+## Diagnostic logging
+
+Set `SEB_DIAGNOSTICS=1` when launching the client to emit timestamped
+`SEB_DIAG` JSON records to stderr. For example:
+
+```bash
+SEB_DIAGNOSTICS=1 ./result/bin/safe-exam-browser --windowed --config config.seb 2>diagnostics.log
+```
+
+Records trace process, session, profile and window lifetimes; configuration
+loads and downloads; main-frame header decisions; navigation and renderer
+failures. Configuration fingerprints allow comparisons without logging exam
+keys. URLs omit credentials, query values and fragments; cookies, form values,
+page contents and raw exam-key headers are not recorded. Hostnames and URL paths
+remain visible. Page markers only report booleans for a password field, the
+English key-validation/launch messages and the SEB JavaScript API; they are
+heuristics, not server validation results. `page.loading` status values are
+0 (started), 1 (stopped), 2 (succeeded), and 3 (failed).
+
+Logging is off unless the environment variable is set to `1`.
+
 ## Troubleshooting & Support
 
 If you run the app and see a message saying

@@ -48,6 +48,7 @@ public:
 
 
     QUrl currentUrl() const;
+    void navigateTo(const QUrl &url);
     bool isMainWindow() const;
     bool shouldAllowNavigation(const QUrl &url);
     QString taskbarIconPath() const;

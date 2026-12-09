@@ -1,4 +1,5 @@
 #include "resource_loader.h"
+#include "../diagnostics.h"
 
 #include "password_container.h"
 
@@ -45,6 +46,10 @@ ResourceLoadResult loadSettingsFromNetworkResource(
     const QByteArray contentType = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
     const QByteArray body = reply->readAll();
 
+    seb::diagnostics::log("configuration.network_response", {{"url", seb::diagnostics::url(url)},
+        {"final_url", seb::diagnostics::url(reply->url())}, {"status", httpStatus},
+        {"mime", QString::fromLatin1(contentType)}, {"bytes", body.size()},
+        {"network_error", static_cast<int>(reply->error())}, {"html", looksLikeHtml(body)}});
     const bool isSebExtension = url.path().endsWith(QStringLiteral(".seb"), Qt::CaseInsensitive);
 
     if (reply->error() != QNetworkReply::NoError && httpStatus == 0) {

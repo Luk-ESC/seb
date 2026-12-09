@@ -198,6 +198,7 @@ SOURCES += \
     src/security/security_service.cpp \
     src/browser_window.cpp
 HEADERS += \
+    src/diagnostics.h \
     src/app_controller.h \
     src/applications/application_factory.h \
     src/applications/application_manager.h \

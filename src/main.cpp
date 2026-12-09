@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include "diagnostics.h"
 #include "security/security_service.h"
 #include "browser/webengine_environment.h"
 #include "browser/key_generator.h"
@@ -21,6 +22,10 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <cstdio>
+
+#if SEB_HAS_QTWEBENGINE
+#include <QWebEngineUrlScheme>
+#endif
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -306,6 +311,19 @@ int main(int argc, char *argv[])
 {
     applyEarlyEnvironment(argc, argv);
 
+#if SEB_HAS_QTWEBENGINE
+    // Recognize exam links internally so Chromium sends them to our navigation
+    // delegate instead of treating them as external application launches.
+    for (const QByteArray &name : {QByteArray("seb"), QByteArray("sebs")}) {
+        QWebEngineUrlScheme scheme(name);
+        scheme.setSyntax(QWebEngineUrlScheme::Syntax::HostAndPort);
+        scheme.setDefaultPort(name == "sebs" ? 443 : 80);
+        if (name == "sebs") {
+            scheme.setFlags(QWebEngineUrlScheme::SecureScheme);
+        }
+        QWebEngineUrlScheme::registerScheme(scheme);
+    }
+#endif
     QApplication app(argc, argv);
     
      const QIcon appIcon(QStringLiteral(":/assets/icons/safe-exam-browser.png"));
@@ -314,6 +332,9 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral("Safe Exam Browser"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
+    seb::diagnostics::log("process.start", {
+        {"executable", QCoreApplication::applicationFilePath()},
+        {"qt", QString::fromLatin1(qVersion())}, {"diagnostic_version", 1}});
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral(
         "Safe Exam Browser for Linux with .seb file support, exam link handling, and Qt WebEngine or WebKitGTK browser backends."));

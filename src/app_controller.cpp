@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include "diagnostics.h"
 
 #include "browser_window.h"
 #include "seb_session.h"
@@ -22,6 +23,8 @@ AppController::~AppController() = default;
 
 bool AppController::launch(const QString &resource, QString *error)
 {
+    seb::diagnostics::log("configuration.open", {{"active_session", seb::diagnostics::id(session_.get())},
+        {"resource", seb::diagnostics::url(QUrl::fromUserInput(resource))}});
     seb::ResourceLoadResult loaded;
     if (resource.trimmed().isEmpty()) {
         loaded.ok = true;
@@ -42,11 +45,18 @@ bool AppController::launch(const QString &resource, QString *error)
         });
     }
 
+    seb::diagnostics::log("configuration.result", {{"ok", loaded.ok}, {"browser_fallback", loaded.openInBrowser},
+        {"config_fingerprint", seb::diagnostics::fingerprint(loaded.settings.browser.configurationKey)}});
     if (!loaded.ok) {
         if (error) {
             *error = loaded.error;
         }
         return false;
+    }
+
+    if (loaded.openInBrowser && mainWindow_) {
+        mainWindow_->navigateTo(loaded.browserUrl);
+        return true;
     }
 
     return applySettings(loaded.settings, loaded.warnings, error);
@@ -119,6 +129,8 @@ bool AppController::applySettings(const seb::SebSettings &settings, const QStrin
         loop.exec();
     }
 
+    seb::diagnostics::log("session.replace_window", {{"old_window", seb::diagnostics::id(mainWindow_)},
+        {"new_window", seb::diagnostics::id(nextWindow)}, {"new_session", seb::diagnostics::id(nextSession.get())}});
     nextWindow->show();
     runtimeWindow_->hide();
 

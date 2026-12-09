@@ -46,6 +46,25 @@ with tempfile.TemporaryDirectory(prefix='seb-key-check-') as tmp:
     assert printed('--menu-lockdown', '--config', xml)['browserExamKey'] == original['browserExamKey']
     print('PASS: XML .seb loading, deterministic native keys, normalized override, URL-bound hashes, read-only key inspection')
 
+    # Fixed SEB-JSON vector: mixed-case keys, nested dictionaries, metadata,
+    # empty dictionaries, binary data and literal backslashes. Expected bytes
+    # follow SEB's format, independently of the client's JSON serializer.
+    canonical_config = tmp / 'canonical.seb'
+    canonical_data = {
+        'URLFilterRules': [{'regex': r'\.example', 'Active': True}],
+        'allowQuit': True, 'originatorVersion': 'ignored metadata',
+        'empty': {}, 'nested': {'Zebra': False, 'alpha': 3}, 'data': b'abc',
+    }
+    canonical_config.write_bytes(plistlib.dumps(canonical_data))
+    canonical_bytes = (r'{"allowQuit":true,"data":"YWJj","nested":{"alpha":3,"Zebra":false},'
+                       r'"URLFilterRules":[{"Active":true,"regex":"\.example"}]}').encode()
+    expected_key = hashlib.sha256(canonical_bytes).hexdigest()
+    assert printed('--config', canonical_config)['configurationKey'] == expected_key
+    canonical_data.pop('originatorVersion')
+    canonical_config.write_bytes(plistlib.dumps(canonical_data))
+    assert printed('--config', canonical_config)['configurationKey'] == expected_key
+    print('PASS: SEB canonical Config Key ordering, metadata exclusion, nested values, binary data and backslashes')
+
     for bad in ('', 'a' * 63, 'a' * 65, 'g' * 64, '0x' + key):
         result = command('--browser-exam-key', bad, '--print-exam-keys')
         assert result.returncode == 2, (bad, result.stdout, result.stderr)

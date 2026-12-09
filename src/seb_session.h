@@ -6,6 +6,7 @@
 #include <memory>
 
 #include <QList>
+#include <QSet>
 #include <QObject>
 #include <QScopedPointer>
 #include <QString>
@@ -70,7 +71,7 @@ public slots:
     void activateWindow(BrowserWindow *window);
 
 private:
-    void handleDownloadRequested(const QUrl &url, const QString &suggestedFilename, bool &accepted, QString &downloadDirectory);
+    void handleDownloadRequested(const QUrl &url, const QString &suggestedFilename, const QString &mimeType, bool &accepted, QString &downloadDirectory);
     QString buildUserAgent() const;
     QString defaultDownloadDirectory() const;
     QString normalizeUrl(const QUrl &url) const;
@@ -83,6 +84,7 @@ private:
     std::unique_ptr<QTemporaryDir> profileDirectory_;
     std::unique_ptr<QTemporaryDir> downloadDirectory_;
     std::unique_ptr<seb::applications::ApplicationManager> applicationManager_;
+    QSet<QString> configurationDownloadDirectories_;
     ResourceOpener opener_;
     QList<BrowserWindow *> browserWindows_;
 };
