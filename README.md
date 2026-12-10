@@ -4,6 +4,8 @@
 
 # Safe Exam Browser for Linux
 
+This project is a fork of [Jvr2022/seb-linux](https://github.com/Jvr2022/seb-linux).
+
 ## Quickstart
 
 First build the SEB executable:
